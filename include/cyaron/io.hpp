@@ -1,7 +1,7 @@
 #pragma once
 
 #include <concepts>
-#include <cstdlib>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -11,6 +11,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include "cyaron/process.hpp"
 
 namespace cyaron {
 
@@ -108,26 +110,29 @@ public:
     // Runs a reference program with this object's input file as stdin and
     // overwrites its output file with the program's stdout. The command is
     // interpreted by the platform shell, so arguments may be included in it.
-    // Returns the platform-specific exit status from std::system().
+    // Returns the child process exit code.
     int output_gen(const std::string& command) {
+        return output_gen(command, std::nullopt).exit_code;
+    }
+
+    ProcessResult output_gen(const std::string& command, std::chrono::milliseconds timeout) {
+        return output_gen(command, std::optional<std::chrono::milliseconds>(timeout));
+    }
+
+    ProcessResult output_gen(const std::string& command,
+                             std::optional<std::chrono::milliseconds> timeout) {
         ensure_output();
         flush();
         input_.close();
         output_->close();
-
-        // Do not add spaces before redirection operators: cmd.exe includes a
-        // preceding space in the argument of built-ins such as `echo`.
-        const auto shell_command = command + "<" + shell_quote(input_filename_) +
-                                   ">" + shell_quote(*output_filename_);
-        const int status = std::system(shell_command.c_str());
-
-        input_.open(input_filename_, std::ios::out | std::ios::app);
-        if (!input_) throw std::runtime_error("cannot reopen input file");
-        output_->open(*output_filename_, std::ios::out | std::ios::app);
-        if (!*output_) throw std::runtime_error("cannot reopen output file");
-        input_at_line_start_ = false;
-        output_at_line_start_ = false;
-        return status;
+        try {
+            const auto result = detail::run_process(command, input_filename_, *output_filename_, timeout);
+            reopen_files();
+            return result;
+        } catch (...) {
+            reopen_files();
+            throw;
+        }
     }
 
 private:
@@ -165,23 +170,13 @@ private:
         if (!parent.empty() && make_dirs) std::filesystem::create_directories(parent);
     }
 
-    static std::string shell_quote(const std::filesystem::path& path) {
-        const auto text = path.string();
-#ifdef _WIN32
-        std::string result = "\"";
-        for (const char ch : text) {
-            if (ch == '\"') result += '\\';
-            result += ch;
-        }
-        return result + "\"";
-#else
-        std::string result = "'";
-        for (const char ch : text) {
-            if (ch == '\'') result += "'\\''";
-            else result += ch;
-        }
-        return result + "'";
-#endif
+    void reopen_files() {
+        input_.open(input_filename_, std::ios::out | std::ios::app);
+        if (!input_) throw std::runtime_error("cannot reopen input file");
+        output_->open(*output_filename_, std::ios::out | std::ios::app);
+        if (!*output_) throw std::runtime_error("cannot reopen output file");
+        input_at_line_start_ = false;
+        output_at_line_start_ = false;
     }
 
     void ensure_output() const {

@@ -1,4 +1,5 @@
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -32,6 +33,27 @@ int main() {
     const std::string reference_text(std::istreambuf_iterator<char>(generated_output), {});
     assert(reference_text.starts_with("233"));
     generated_output.close();
+
+    {
+        std::ofstream expected(root / "expected.out");
+        expected << "233\n";
+    }
+    const auto accepted = cyaron::Compare::run(root / "reference.in", root / "expected.out",
+                                               "echo 233", root / "actual.out");
+    assert(accepted.accepted);
+    const auto wrong = cyaron::Compare::run(root / "reference.in", root / "expected.out",
+                                            "echo 234", root / "wrong.out");
+    assert(!wrong.accepted && !wrong.timed_out && wrong.exit_code == 0);
+#ifdef _WIN32
+    const auto timeout = cyaron::Compare::run(root / "reference.in", root / "expected.out",
+                                              "ping -n 5 127.0.0.1 > nul", root / "timeout.out",
+                                              cyaron::CompareMode::tokens, std::chrono::milliseconds(20));
+#else
+    const auto timeout = cyaron::Compare::run(root / "reference.in", root / "expected.out",
+                                              "sleep 1", root / "timeout.out",
+                                              cyaron::CompareMode::tokens, std::chrono::milliseconds(20));
+#endif
+    assert(timeout.timed_out && !timeout.accepted);
 
     cyaron::Random rng(7);
     assert(rng.string(50, "ab").find_first_not_of("ab") == std::string::npos);

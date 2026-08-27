@@ -28,7 +28,7 @@ ctest --test-dir build --output-on-failure
 
 `IO` creates named input/output files and supports `file_prefix`, `data_id`, custom suffixes, output disabling, directory creation, nested standard containers, and content truncation. Running a reference solution (`output_gen` in Python CYaRon) is intentionally deferred: it needs a robust cross-platform process and timeout API.
 
-`IO::output_gen(command)` is available for the common workflow: it runs `command` through the platform shell, redirects the generated `.in` file to its standard input, and writes standard output into the matching `.out` file. It returns the command's platform exit status.
+`IO::output_gen(command)` runs a reference solution, while its timeout overload returns a `ProcessResult`. `Compare::run` executes a candidate solution with timeout and supports exact, trailing-whitespace, or token-based comparison. See [docs/USAGE.md](docs/USAGE.md).
 
 ```cpp
 cyaron::IO io({.file_prefix = "data", .data_id = 1});

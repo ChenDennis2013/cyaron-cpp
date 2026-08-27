@@ -37,6 +37,38 @@ auto first_ten = fib.get(0, 9);
 
 生成输入后，可以调用 `io.output_gen("path/to/std.exe")`，把输入文件重定向到标程，并把标准输出写入对应的 `.out` 文件。返回值是平台的退出状态。
 
+带超时版本返回 `ProcessResult`：
+
+```cpp
+using namespace std::chrono_literals;
+auto result = io.output_gen(".\\std.exe", 2s);
+if (result.timed_out) throw std::runtime_error("标程超时");
+if (result.exit_code != 0) throw std::runtime_error("标程运行错误");
+```
+
+Windows 使用 Job Object，超时会终止命令启动的整个进程树；Linux/macOS 使用独立进程组。
+
+## 对拍与输出比较
+
+```cpp
+using namespace std::chrono_literals;
+auto result = cyaron::Compare::run(
+    "data1.in", "data1.out", ".\\candidate.exe", "candidate.out",
+    cyaron::CompareMode::tokens, 2s);
+
+if (!result.accepted) {
+    if (result.timed_out) std::cerr << "TLE\n";
+    else if (result.exit_code != 0) std::cerr << "RE\n";
+    else std::cerr << "WA\n";
+}
+```
+
+比较模式：
+
+- `exact`：逐字节一致；
+- `trim_trailing_whitespace`：忽略每行末尾空格；
+- `tokens`：按空白分词比较，默认模式。
+
 ## CMake
 
 ```powershell
