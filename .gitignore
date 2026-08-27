@@ -1,0 +1,7 @@
+build/
+build-*/
+generated/
+.reference-cyaron/
+*.exe
+*.obj
+*.pdb
