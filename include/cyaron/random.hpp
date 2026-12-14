@@ -2,6 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <concepts>
+#include <unordered_set>
+#include <bit>
+#include <limits>
+#include <numbers>
 #include <cstdint>
 #include <iterator>
 #include <random>
@@ -19,11 +24,27 @@ inline constexpr std::string_view alphabet_lower = "abcdefghijklmnopqrstuvwxyz";
 inline constexpr std::string_view alphabet_upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 inline constexpr std::string_view alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 inline constexpr std::string_view numbers = "0123456789";
+inline constexpr std::string_view sentence_separators = ",,,,,,,;;:";
+inline constexpr std::string_view sentence_terminators = "....!";
+inline constexpr double pi = std::numbers::pi;
+inline constexpr double e = std::numbers::e;
 
 template <class T>
 struct Range {
     T low;
     T high;
+};
+
+struct ParagraphOptions {
+    Range<std::size_t> word_count = {6, 10};
+    Range<std::size_t> word_length = {3, 8};
+    double termination_probability = 0.3;
+    bool capitalize = true;
+    std::string_view charset = alphabet_lower;
+    std::string_view word_separators = " ";
+    std::string_view sentence_joiners = " ";
+    std::string_view sentence_separators = cyaron::sentence_separators;
+    std::string_view sentence_terminators = cyaron::sentence_terminators;
 };
 
 class Random {
@@ -46,11 +67,14 @@ public:
     }
 
     template <class Container>
-    const typename Container::value_type& choice(const Container& values) {
+    decltype(auto) choice(const Container& values) {
         if (values.empty()) throw std::invalid_argument("cannot choose from an empty container");
         const auto index = integer<std::size_t>(0, values.size() - 1);
         return values[index];
     }
+
+    template <std::random_access_iterator Iterator>
+    void shuffle(Iterator first, Iterator last) { std::shuffle(first, last, engine_); }
 
     template <class T>
     void shuffle(std::vector<T>& values) { std::shuffle(values.begin(), values.end(), engine_); }
@@ -106,12 +130,89 @@ public:
         return result;
     }
 
+    std::string sentence(Range<std::size_t> word_count, Range<std::size_t> word_length = {3, 8},
+                         bool first_letter_uppercase = true, std::string_view charset = alphabet_lower,
+                         std::string_view separators = " ", std::string_view terminators = ".") {
+        return sentence(integer(word_count.low, word_count.high), word_length,
+                        first_letter_uppercase, charset, separators, terminators);
+    }
+
+    std::string word(const std::vector<std::string>& dictionary) { return choice(dictionary); }
+
+    std::string paragraph(std::size_t sentence_count, ParagraphOptions options = {}) {
+        const double probability = options.termination_probability;
+        if (!(probability >= 0 && probability <= 1) || options.word_count.low == 0 ||
+            options.word_count.low > options.word_count.high ||
+            options.word_length.low == 0 || options.word_length.low > options.word_length.high ||
+            options.charset.empty()) {
+            throw std::invalid_argument("invalid paragraph options");
+        }
+        std::string result;
+        bool capitalize = options.capitalize;
+        for (std::size_t i = 0; i < sentence_count; ++i) {
+            if (i != 0 && !options.sentence_joiners.empty()) result += choice(options.sentence_joiners);
+            const auto start = result.size();
+            const auto words = integer(options.word_count.low, options.word_count.high);
+            for (std::size_t word = 0; word < words; ++word) {
+                if (word != 0 && !options.word_separators.empty()) result += choice(options.word_separators);
+                const auto length = integer(options.word_length.low, options.word_length.high);
+                for (std::size_t j = 0; j < length; ++j) result += choice(options.charset);
+            }
+            if (capitalize) result[start] = static_cast<char>(std::toupper(static_cast<unsigned char>(result[start])));
+            const bool terminate = i + 1 == sentence_count || real(0.0, 1.0) < probability;
+            const auto punctuation = terminate ? options.sentence_terminators : options.sentence_separators;
+            if (!punctuation.empty()) result += choice(punctuation);
+            capitalize = options.capitalize && terminate;
+        }
+        return result;
+    }
+
+    std::string paragraph(Range<std::size_t> sentence_count, ParagraphOptions options = {}) {
+        return paragraph(integer(sentence_count.low, sentence_count.high), options);
+    }
+
     std::vector<std::vector<long long>> unique_vectors(
         std::size_t count, const std::vector<Range<long long>>& ranges) {
         validate_ranges(ranges);
         std::set<std::vector<long long>> seen;
-        const auto capacity = vector_capacity(ranges, count);
-        if (capacity < count) throw std::invalid_argument("vector space is too small for unique vectors");
+        if (count == 0) return {};
+        std::vector<std::uint64_t> widths;
+        widths.reserve(ranges.size());
+        std::uint64_t capacity = 1;
+        for (const auto& [low, high] : ranges) {
+            const auto width = std::uint64_t(high) - std::uint64_t(low) + 1;
+            if (width == 0 || capacity > std::numeric_limits<std::uint64_t>::max() / width) {
+                capacity = 0;
+                break;
+            }
+            capacity *= width;
+            widths.push_back(width);
+        }
+        if (capacity != 0) {
+            if (count > capacity) throw std::invalid_argument("vector space is too small for unique vectors");
+            std::unordered_set<std::uint64_t> ranks;
+            if (count != capacity) ranks.reserve(count);
+            std::vector<std::vector<long long>> result;
+            result.reserve(count);
+            for (auto last = capacity - count; last < capacity; ++last) {
+                auto rank = last;
+                if (count != capacity) {
+                    rank = integer<std::uint64_t>(0, last);
+                    if (!ranks.insert(rank).second) {
+                        rank = last;
+                        ranks.insert(rank);
+                    }
+                }
+                auto& point = result.emplace_back();
+                point.reserve(widths.size());
+                for (std::size_t j = 0; j < widths.size(); ++j) {
+                    point.push_back(std::bit_cast<long long>(std::uint64_t(ranges[j].low) + rank % widths[j]));
+                    rank /= widths[j];
+                }
+            }
+            shuffle(result);
+            return result;
+        }
         while (seen.size() < count) seen.insert(random_vector(ranges));
         std::vector<std::vector<long long>> result(seen.begin(), seen.end());
         shuffle(result);
@@ -149,16 +250,6 @@ private:
     static void validate_ranges(const std::vector<Range<long long>>& ranges) {
         if (ranges.empty()) throw std::invalid_argument("vector must have at least one dimension");
         for (const auto& range : ranges) if (range.low > range.high) throw std::invalid_argument("vector range is inverted");
-    }
-
-    static std::size_t vector_capacity(const std::vector<Range<long long>>& ranges, std::size_t cap) {
-        std::size_t result = 1;
-        for (const auto& range : ranges) {
-            const auto width = static_cast<unsigned long long>(range.high) - static_cast<unsigned long long>(range.low) + 1ULL;
-            if (width > cap || result > cap / width) return cap;
-            result *= static_cast<std::size_t>(width);
-        }
-        return result;
     }
 
     std::mt19937_64 engine_;

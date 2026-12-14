@@ -2,12 +2,14 @@ cmake_minimum_required(VERSION 3.20)
 
 project(cyaron_cpp VERSION 0.1.0 LANGUAGES CXX)
 
+find_package(Threads REQUIRED)
 add_library(cyaron INTERFACE)
 add_library(cyaron::cyaron ALIAS cyaron)
 target_include_directories(cyaron INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_features(cyaron INTERFACE cxx_std_20)
+target_link_libraries(cyaron INTERFACE Threads::Threads)
 
 option(CYARON_BUILD_TESTS "Build cyaron-cpp tests" ON)
 if(CYARON_BUILD_TESTS)

@@ -2,7 +2,10 @@
 
 A C++20 test-data generator inspired by [CYaRon](https://github.com/luogu-dev/cyaron).
 
-This initial release supplies file IO plus the random helpers that are not conveniently covered by the C++ standard library: reproducible random strings and sentences, unique sampling, shuffled permutations, and unique/repeatable multidimensional vectors.
+The header-only C++20 library provides file IO, reference-solution execution,
+batch output comparison, random strings and regex generation, multidimensional
+vectors and range queries, graphs, polygons and math helpers. It builds with
+GCC on Linux and MinGW-w64 on Windows.
 
 ```cpp
 #include <cyaron/cyaron.hpp>
@@ -21,12 +24,12 @@ int main() {
 ## Build and test
 
 ```sh
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_CXX_FLAGS=-O2 -DCMAKE_EXE_LINKER_FLAGS=-static
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`IO` creates named input/output files and supports `file_prefix`, `data_id`, custom suffixes, output disabling, directory creation, nested standard containers, and content truncation. Running a reference solution (`output_gen` in Python CYaRon) is intentionally deferred: it needs a robust cross-platform process and timeout API.
+`IO` creates named input/output files and supports `file_prefix`, `data_id`, custom suffixes, output disabling, directory creation, nested standard containers, and content truncation.
 
 `IO::output_gen(command)` runs a reference solution, while its timeout overload returns a `ProcessResult`. `Compare::run` executes a candidate solution with timeout and supports exact, trailing-whitespace, or token-based comparison. See [docs/USAGE.md](docs/USAGE.md).
 
@@ -42,7 +45,7 @@ if (status != 0) throw std::runtime_error("standard solution failed");
 [`examples/generate_points.cpp`](examples/generate_points.cpp) generates five files under `generated/`. Compile and run it directly:
 
 ```powershell
-clang++ -std=c++20 -Iinclude examples/generate_points.cpp -o generate_points.exe
+g++ -std=c++20 -O2 -static -Iinclude examples/generate_points.cpp -o generate_points.exe
 .\generate_points.exe
 ```
 

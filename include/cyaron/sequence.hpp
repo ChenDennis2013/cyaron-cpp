@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <cstdint>
 #include <map>
 #include <stdexcept>
 #include <vector>
@@ -30,11 +31,18 @@ public:
         return value;
     }
 
+    T get_one(long long index) { return get(index); }
+
     std::vector<T> get(long long first, long long last) {
         if (last < first) return {};
         std::vector<T> result;
-        result.reserve(static_cast<std::size_t>(last - first + 1));
-        for (long long i = first; i <= last; ++i) result.push_back(get(i));
+        const auto distance = std::uint64_t(last) - std::uint64_t(first);
+        if (distance >= result.max_size()) throw std::length_error("sequence range is too large");
+        result.reserve(static_cast<std::size_t>(distance + 1));
+        for (long long i = first;; ++i) {
+            result.push_back(get(i));
+            if (i == last) break;
+        }
         return result;
     }
 
