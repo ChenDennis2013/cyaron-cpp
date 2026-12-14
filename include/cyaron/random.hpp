@@ -94,8 +94,14 @@ public:
     template <class T>
     std::vector<T> sample(std::vector<T> values, std::size_t count) {
         if (count > values.size()) throw std::invalid_argument("sample count exceeds population");
-        shuffle(values);
-        values.resize(count);
+        if (count == values.size()) {
+            shuffle(values);
+            return values;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            std::iter_swap(values.begin() + i, values.begin() + integer(i, values.size() - 1));
+        }
+        values.erase(values.begin() + count, values.end());
         return values;
     }
 

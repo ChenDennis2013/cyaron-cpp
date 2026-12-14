@@ -72,6 +72,17 @@ int main() {
         assert(cyaron::Compare::equal(root / "expected.out", custom, cyaron::CompareMode::noip_style));
         const auto mismatch = cyaron::Compare::grade("123\n", "124\n", cyaron::CompareMode::noip_style);
         assert(!mismatch.accepted && mismatch.message == "output differs at line 1, column 3");
+        assert(cyaron::Compare::grade("one\ttwo\n", " one\r\n two\v", cyaron::CompareMode::tokens).accepted);
+        assert(!cyaron::Compare::grade("one two", "onetwo", cyaron::CompareMode::tokens).accepted);
+        assert(cyaron::Compare::grade("one \r\n", "one", cyaron::CompareMode::trim_trailing_whitespace).accepted);
+        assert(!cyaron::Compare::grade("one\n\n", "one", cyaron::CompareMode::trim_trailing_whitespace).accepted);
+        std::string large(32 * 1024, 'x');
+        const auto large_expected = root / "large_expected.out";
+        const auto large_actual = root / "large_actual.out";
+        { std::ofstream file(large_expected, std::ios::binary); file << large << " one"; }
+        { std::ofstream file(large_actual, std::ios::binary); file << large << "\r\n one\t"; }
+        assert(cyaron::Compare::equal(large_expected, large_actual, cyaron::CompareMode::tokens));
+        assert(!cyaron::Compare::equal(large_expected, large_actual, cyaron::CompareMode::exact));
     }
     std::filesystem::path temporary_path;
     {
@@ -112,6 +123,11 @@ int main() {
     assert(cyaron::anti_primes_up_to(50) == (std::vector<std::uint64_t>{1, 2, 4, 6, 12, 24, 36, 48}));
 
     assert(rng.string(50, "ab").find_first_not_of("ab") == std::string::npos);
+    const auto population = rng.permutation(1, 1000);
+    const auto sample = rng.sample(population, 50);
+    assert(sample.size() == 50 && std::set<int>(sample.begin(), sample.end()).size() == 50);
+    assert(std::all_of(sample.begin(), sample.end(), [](int value) { return 1 <= value && value <= 1000; }));
+    assert(rng.sample(population, 0).empty());
     const auto values = rng.unique_vectors(10, {{0, 4}, {0, 4}});
     assert(values.size() == 10);
     std::set<std::vector<long long>> distinct(values.begin(), values.end());

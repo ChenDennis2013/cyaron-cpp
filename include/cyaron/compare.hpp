@@ -7,10 +7,11 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <locale>
 #include <set>
 #include <optional>
-#include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cyaron/process.hpp"
@@ -57,7 +58,7 @@ public:
             if (left.size() != right.size()) return {false, "output line count differs"};
             return {true, {}};
         }
-        const bool accepted = normalize(std::string(expected), mode) == normalize(std::string(actual), mode);
+        const bool accepted = equal_text(expected, actual, mode);
         return {accepted, accepted ? "" : "output differs"};
     }
 
@@ -75,23 +76,23 @@ public:
         const auto process = detail::run_process(command, input, actual, timeout);
         CompareResult result{false, process.timed_out, process.exit_code, actual};
         if (process.timed_out || process.exit_code != 0) return result;
-        result.accepted = normalize(read_file(expected), mode) == normalize(read_file(actual), mode);
+        result.accepted = equal(expected, actual, mode);
         return result;
     }
 
     static bool equal(const std::filesystem::path& expected,
                       const std::filesystem::path& actual,
                       CompareMode mode = CompareMode::tokens) {
-        return normalize(read_file(expected), mode) == normalize(read_file(actual), mode);
+        return equal_text(read_file(expected), read_file(actual), mode);
     }
 
     static std::vector<bool> output(const std::filesystem::path& expected,
                                     const std::vector<std::filesystem::path>& candidates,
                                     CompareMode mode = CompareMode::tokens) {
-        const auto answer = normalize(read_file(expected), mode);
+        const auto answer = read_file(expected);
         std::vector<bool> results;
         results.reserve(candidates.size());
-        for (const auto& candidate : candidates) results.push_back(normalize(read_file(candidate), mode) == answer);
+        for (const auto& candidate : candidates) results.push_back(equal_text(answer, read_file(candidate), mode));
         return results;
     }
 
@@ -108,7 +109,7 @@ public:
                 throw std::invalid_argument("comparison outputs must use distinct files");
             }
         }
-        const auto answer = normalize(read_file(expected), mode);
+        const auto answer = read_file(expected);
         std::vector<CompareResult> results(jobs.size());
         std::atomic_size_t next{0};
         const auto run_jobs = [&] {
@@ -116,7 +117,7 @@ public:
                 const auto& job = jobs[i];
                 const auto process = detail::run_process(job.command, input, job.output_file, timeout);
                 const bool accepted = !process.timed_out && process.exit_code == 0 &&
-                    normalize(read_file(job.output_file), mode) == answer;
+                    equal_text(answer, read_file(job.output_file), mode);
                 results[i] = {accepted, process.timed_out, process.exit_code, job.output_file};
             }
         };
@@ -133,39 +134,58 @@ private:
     static std::string read_file(const std::filesystem::path& path) {
         std::ifstream stream(path, std::ios::binary);
         if (!stream) throw std::runtime_error("cannot read comparison file: " + path.string());
-        return {std::istreambuf_iterator<char>(stream), {}};
+        std::string result;
+        char buffer[32 * 1024];
+        while (stream.read(buffer, sizeof(buffer))) result.append(buffer, sizeof(buffer));
+        if (!stream.eof() || stream.bad()) throw std::runtime_error("cannot read comparison file: " + path.string());
+        result.append(buffer, static_cast<std::size_t>(stream.gcount()));
+        return result;
     }
 
-    static std::string normalize(std::string text, CompareMode mode) {
-        if (mode == CompareMode::exact) return text;
-        if (mode == CompareMode::noip_style) {
-            std::string result;
-            for (auto line : strtolines(text)) {
-                result.append(line);
-                result += '\n';
-            }
-            return result;
-        }
+    static bool equal_text(std::string_view expected, std::string_view actual, CompareMode mode) {
+        if (mode == CompareMode::exact) return expected == actual;
         if (mode == CompareMode::tokens) {
-            std::istringstream input(text);
-            std::ostringstream output;
-            std::string token;
-            bool first = true;
-            while (input >> token) {
-                if (!first) output << '\n';
-                first = false;
-                output << token;
+            const std::locale locale;
+            const auto& ctype = std::use_facet<std::ctype<char>>(locale);
+            const auto next_token = [&](std::string_view& text) {
+                if (text.empty()) return std::string_view{};
+                const char* end = text.data() + text.size();
+                const char* start = ctype.scan_not(std::ctype_base::space, text.data(), end);
+                const char* stop = ctype.scan_is(std::ctype_base::space, start, end);
+                text.remove_prefix(static_cast<std::size_t>(stop - text.data()));
+                return std::string_view(start, static_cast<std::size_t>(stop - start));
+            };
+            for (;;) {
+                const auto left = next_token(expected);
+                const auto right = next_token(actual);
+                if (left != right) return false;
+                if (left.empty()) return true;
             }
-            return output.str();
         }
-        std::istringstream input(text);
-        std::ostringstream output;
-        std::string line;
-        while (std::getline(input, line)) {
-            while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.pop_back();
-            output << line << '\n';
+        const bool noip = mode == CompareMode::noip_style;
+        const auto trim = [noip](std::string_view text) {
+            while (!text.empty()) {
+                const char back = text.back();
+                if (noip ? !std::isspace(static_cast<unsigned char>(back))
+                         : (back != ' ' && back != '\t' && back != '\r')) break;
+                text.remove_suffix(1);
+            }
+            return text;
+        };
+        if (noip) {
+            expected = trim(expected);
+            actual = trim(actual);
         }
-        return output.str();
+        const auto next_line = [&](std::string_view& text) {
+            const auto newline = text.find('\n');
+            const auto line = trim(text.substr(0, newline));
+            text.remove_prefix(newline == text.npos ? text.size() : newline + 1);
+            return line;
+        };
+        while (!expected.empty() && !actual.empty()) {
+            if (next_line(expected) != next_line(actual)) return false;
+        }
+        return expected.empty() && actual.empty();
     }
 };
 
