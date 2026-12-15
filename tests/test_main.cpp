@@ -343,5 +343,77 @@ int main() {
     assert(cyaron::Polygon::convex_hull(generated_hull.points()).points().size() == 1000);
     const auto map_coordinate = [](long double value) { return std::llround(value * 100000); };
     assert(cyaron::Polygon::convex_hull(30, rng, map_coordinate, map_coordinate).points().size() == 30);
+
+    cyaron::default_random().seed(42);
+    assert(cyaron::randint(5, 5) == 5 && cyaron::randrange(10, 9, -2) == 10);
+    assert(cyaron::String::random(3, "x") == "xxx");
+    assert(cyaron::String::random({0, 0}, std::vector<std::string>{"word"}) == "word");
+    assert(cyaron::String::random_sentence(2, {.charset = "A", .sentence_terminators = "."})
+        .back() == '.');
+    assert(cyaron::String::random_paragraph(2, {.word_count_range = 1, .word_length_range = 1,
+        .charset = "a", .termination_percentage = 0, .sentence_separators = ",",
+        .sentence_terminators = "."}) == "A, a.");
+    assert(cyaron::String::random_regular("x{2}") == "xx");
+    assert(cyaron::Vector::random_unique_vector().size() == 5);
+    const auto ints = cyaron::Vector::random(2, {2, {-5, -5}}, cyaron::VectorRandomMode::repeatable);
+    assert(std::get<cyaron::Vector::IntVector>(ints)[0][1] == -5);
+    const auto large_int = cyaron::Vector::random(1, {{9007199254740993LL, 9007199254740993LL}});
+    assert(std::get<cyaron::Vector::IntVector>(large_int)[0][0] == 9007199254740993LL);
+    const auto floats = cyaron::Vector::random(2, {{2.5, 2.5}}, cyaron::VectorRandomMode::floating);
+    assert(std::get<cyaron::Vector::FloatVector>(floats)[0][0] == 2.5);
+    assert(cyaron::Vector::get_vector(2, {2, 3}, 7) == (std::vector<std::uint64_t>{1, 2}));
+
+    const auto loop_graph = cyaron::Graph::graph(1, 3, {.weight_gen = [] { return 7; }});
+    assert(loop_graph.edge_count() == 3 && loop_graph.edges().front().weight == 7);
+    assert(cyaron::Graph::UDAG(1, 2).edge_count() == 2);
+    const auto compat_dag = cyaron::Graph::DAG(5, 4);
+    assert(compat_dag.directed() && compat_dag.edge_count() == 4);
+    for (const auto& edge : compat_dag.iterate_edges()) assert(edge.start() < edge.end());
+    const auto parents = cyaron::Graph::tree(5, 0, 0, {.directed = true, .father_gen = [](int) { return 1; }});
+    for (const auto& edge : parents.edges()) assert(edge.from == 1);
+    assert(parallel.to_str(false, cyaron::Edge::unweighted_edge) == "1 2\n1 2");
+    assert(parallel.to_matrix()(1, 2) == 7 && parallel.to_matrix()(2, 1) == -1);
+    const cyaron::GraphMatrix matrix_compat(parallel);
+    assert(matrix_compat(1, 2) == 7);
+    cyaron::SwitchGraph switching({{1, 2}, {3, 4}});
+    switching.remove(2, 1);
+    switching.insert(1, 4);
+    assert(switching.edge_count() == 2);
+    assert(cyaron::Graph::from_degree_sequence({2, 2, 2}).edge_count() == 3);
+    assert(cyaron::Merger::component(3, 0, 4).vertex_count() == 12);
+    cyaron::Merger combined(first, second);
+    assert(combined.to_str() == "1 3 11\n4 5 1");
+
+    const auto intervals = cyaron::RangeQuery::random(2, {{4, 4}, 5});
+    assert(intervals.size() == 2 && intervals[0].left[0] == 4 && intervals[0].left[1] >= 1);
+    const auto single = cyaron::RangeQuery::get_one_query({{5, 5}},
+        [](std::size_t i, const auto&, const auto&) { return std::tuple{i, "tag"}; });
+    std::ostringstream single_output;
+    single_output << single;
+    assert(single_output.str() == "5 5 1 tag");
+    cyaron::Sequence<int> sequence([](long long i, const auto& get) { return get(i - 1) + 1; },
+                                  std::map<long long, int>{{5, 20}});
+    assert(sequence.get(6) == 21);
+    {
+        cyaron::IO io(root / "compat.in", root / "compat.out");
+        io.input_writeln(4);
+        io.output_writeln(123);
+        const auto appended = io.output_gen("echo 456", cyaron::OutputGenOptions{.time_limit = 2});
+        assert(appended.exit_code == 0);
+        cyaron::Compare::output({io}, {.std = io, .max_workers = 2});
+        bool mismatched = false;
+        try {
+            cyaron::Compare::output({io}, {.std = root / "expected.out"});
+        } catch (const cyaron::CompareMismatch&) {
+            mismatched = true;
+        }
+        assert(mismatched);
+        io.flush_buffer();
+        std::ifstream actual(*io.output_filename());
+        std::string line;
+        assert(std::getline(actual, line) && line == "123");
+        assert(std::getline(actual, line) && line.starts_with("456"));
+        cyaron::Compare::program({"echo 233", "echo 233"}, {.input = &io, .std_program = "echo 233", .max_workers = 2});
+    }
     std::filesystem::remove_all(root);
 }

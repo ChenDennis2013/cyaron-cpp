@@ -1,244 +1,55 @@
-# cyaron-cpp 使用说明
+# cyaron-cpp 使用手册
 
-这是一个面向竞赛数据生成的 C++20 头文件库。
+[返回项目首页](../README.md)
 
-## 基本流程
+先写一个生成器，向 `data1.in` 写入一个整数 `n`，再写入 `n` 个随机整数。
 
 ```cpp
 #include <cyaron/cyaron.hpp>
 
 int main() {
-    cyaron::Random rng(12345);
-    cyaron::IO io({.file_prefix = "data", .data_id = 1});
+    cyaron::Random rng(42);  // 固定种子，便于复现
+    cyaron::IO io({.file_prefix = "data", .data_id = 1, .disable_output = true});
 
-    auto graph = cyaron::Graph::connected(20, 35, rng,
-        {.directed = false, .repeated_edges = false, .weight = {1, 100}});
-    io.input_writeln(graph.vertex_count(), graph.edge_count());
-    for (const auto& edge : graph.edges()) io.input_writeln(edge);
+    const int n = rng.integer(3, 8);
+    io.input_writeln(n);
+    io.input_writeln(rng.repeatable_vectors(n, {{1, 100}}));
 }
 ```
 
-## 递推数列
+把上面的程序保存为项目根目录下的 `generate.cpp`，用 `g++ -std=c++20 -O2 -static -Iinclude generate.cpp -o generate` 编译，再运行 `./generate`。Windows 下输出到 `generate.exe` 并运行 `.\generate.exe`。各模块页中的短例子可放进 `main`，所用的 `rng` 和 `io` 可按上面的方式创建。模块页写有独立头文件，也可以统一包含 `<cyaron/cyaron.hpp>`。
 
-`Sequence<T>` 会缓存已经计算过的项，适合生成依赖前项的数据：
+## 生成并检查数据
 
-```cpp
-cyaron::Sequence<long long> fib(
-    [](long long i, const auto& get) -> long long {
-        if (i <= 0) return 0;
-        if (i == 1) return 1;
-        return get(i - 1) + get(i - 2);
-    });
+- [输入输出 IO](IO.md) 写入输入、运行标程和管理文件。
+- [对拍 Compare](COMPARE.md) 比较输出、执行候选程序及批量对拍。
+- [进程返回值 ProcessResult](PROCESS.md) 读取退出码和超时状态。
 
-auto first_ten = fib.get(0, 9);
-```
+## 生成器
 
-## 运行标程
+- [随机数、字符串和向量 Random](RANDOM.md) 固定种子、采样、字符串、段落和多维向量。
+- [字符串 String](STRING.md) 用原版的入口生成单词、句子和段落。
+- [向量 Vector](VECTOR.md) 用原版的模式生成整点或浮点向量。
+- [正则表达式 Regex](REGEX.md) 按模式生成字符串。
+- [图 Graph](GRAPH.md) 手动加边、随机图、树、DAG 和按度数构图。
+- [图合并 Merger](MERGER.md) 合并子图、添加跨图边和生成连通分量。
+- [多边形 Polygon](POLYGON.md) 凸包、简单多边形、面积和周长。
+- [区间询问 RangeQuery](QUERY.md) 多维区间和附带更新值的询问。
+- [序列 Sequence](SEQUENCE.md) 按公式计算并缓存序列项。
 
-生成输入后，可以调用 `io.output_gen("path/to/std.exe")`，把输入文件重定向到标程，并把标准输出写入对应的 `.out` 文件。返回值是平台的退出状态。
+## 其他工具
 
-带超时版本返回 `ProcessResult`：
+- [数学 Math](MATH.md) 大整数计数、素数、因式分解、数位和数论。
+- [日志 Log](LOG.md) 调节输出级别和注册输出函数。
+- [工具函数 Utils](UTILS.md) 解析种子参数、转换整数、按行处理及引用路径。
 
-```cpp
-using namespace std::chrono_literals;
-auto result = io.output_gen(".\\std.exe", 2s);
-if (result.timed_out) throw std::runtime_error("标程超时");
-if (result.exit_code != 0) throw std::runtime_error("标程运行错误");
-```
-
-Windows 使用 Job Object，超时会终止命令启动的整个进程树；Linux/macOS 使用独立进程组。
-
-## 对拍与输出比较
+## 从原版 CYaRon 迁移
 
 ```cpp
-using namespace std::chrono_literals;
-auto result = cyaron::Compare::run(
-    "data1.in", "data1.out", ".\\candidate.exe", "candidate.out",
-    cyaron::CompareMode::tokens, 2s);
-
-if (!result.accepted) {
-    if (result.timed_out) std::cerr << "TLE\n";
-    else if (result.exit_code != 0) std::cerr << "RE\n";
-    else std::cerr << "WA\n";
-}
+cyaron::process_args(argc, argv);
+auto g = cyaron::Graph::graph(10, 16, {.directed = true, .weight_limit = {5, 20}});
+auto label = cyaron::String::random({3, 8}, cyaron::ALPHABET_CAPITAL);
+auto points = cyaron::Vector::random_unique_vector(5, {10, {-5, 5}});
 ```
 
-比较模式：
-
-- `exact`：逐字节一致；
-- `trim_trailing_whitespace`：忽略每行末尾空格；
-- `tokens`：按空白分词比较，默认模式。
-
-## CMake
-
-```powershell
-cmake -S . -B build-ninja -G Ninja -DCMAKE_CXX_COMPILER=clang++
-cmake --build build-ninja
-```
-
-库本身是 header-only；使用时只需把 `include/` 加入 include path。
-
-## Binary trees and range queries
-
-```cpp
-auto tree = cyaron::Graph::binary_tree(1000, rng, {.directed = true});
-for (const auto& edge : tree.edges()) io.input_writeln(edge);
-
-auto queries = cyaron::RangeQuery::random(100, rng, {{1, 1000}, {-20, 20}},
-    {.mode = cyaron::RangeQueryMode::less, .big_query = 0.3});
-for (const auto& query : queries) io.input_writeln(query);
-```
-
-Binary tree edges run from parent to child. Optional `left` and `right`
-arguments bias the choice of child slot. Range queries use inclusive endpoints
-and print all left coordinates followed by all right coordinates. The
-`less` mode requires distinct endpoints in each dimension. `big_query`
-sets the per-dimension probability of drawing an interval that covers at least
-half the coordinate range, rounded down.
-
-Dense simple graphs select edges in a single scan over possible pairs. Unique
-vectors use sampling without replacement when the coordinate space fits in a
-64-bit size. Graph and vector generators remain reproducible for a fixed seed
-and build, but their output can differ from earlier versions.
-
-## Rooted DAGs and weighted queries
-
-```cpp
-auto dag = cyaron::Graph::connected_dag(100, 300, rng, {.weight = {1, 100}});
-
-auto updates = cyaron::RangeQuery::random_weighted(100, rng, {{1, 1000}},
-    [&](std::size_t index, const auto& left, const auto& right) {
-        return std::array{static_cast<long long>(index), right[0] - left[0] + 1,
-                          rng.integer(1LL, 100LL)};
-    });
-for (const auto& update : updates) io.input_writeln(update);
-```
-
-In a nonempty connected DAG, vertex 1 reaches every vertex and every edge
-points from a smaller label to a larger one. The minimum number of edges is
-`vertex_count - 1`. Parallel arcs may be enabled with `repeated_edges`.
-
-The weight callback runs once per query with a one-based index followed by the
-left and right coordinate arrays. Return a container such as `std::array` or
-`std::vector` of values. Output appends these values after the coordinates.
-Include `<array>` when using the snippet above.
-
-## Graphs with prescribed degrees
-
-```cpp
-auto undirected = cyaron::Graph::from_degree_sequence({2, 1, 2, 3, 0}, rng);
-auto directed = cyaron::Graph::from_directed_degree_sequence(
-    {{.in = 1, .out = 2}, {.in = 1, .out = 0}, {.in = 1, .out = 1}},
-    rng, {1, 100});
-```
-
-The first entry describes vertex 1. Both methods construct simple graphs and
-throw `std::invalid_argument` for a sequence that cannot be realized. The degree
-sequence and vertex order determine the topology. The RNG supplies edge weights
-from the optional inclusive range. The constructors use ordered collections of
-remaining degrees and take at most O((n + m) log(n + 1)) time for valid graphs,
-where n is the number of vertices and m is the number of edges.
-
-## Graph merging
-
-```cpp
-auto a = cyaron::Graph::tree(10, rng);
-auto b = cyaron::Graph::chain(5, rng);
-cyaron::Merger merged({a, b});
-merged.add_edge({0, 3}, {1, 1}, 7);
-for (const auto& edge : merged.graph().edges()) io.input_writeln(edge);
-
-auto components = cyaron::Merger::component(10, 12, rng, {2, 4});
-```
-
-Graph indices start at zero and local vertex labels start at one. Merged
-graphs must all agree on directedness. `component` takes the vertex and edge
-counts per component and samples the number of components from the supplied
-range. Directed components are weakly connected.
-
-## Paragraphs and polygons
-
-```cpp
-io.input_writeln(rng.paragraph(3, {.word_count = {4, 8}}));
-
-auto convex = cyaron::Polygon::convex_hull(50, rng);
-auto simple = cyaron::Polygon::simple_polygon({{0, 0}, {4, 0}, {4, 4}, {0, 4}, {2, 2}});
-io.input_writeln(convex);
-io.output_writeln(simple.area(), simple.perimeter());
-```
-
-`paragraph` accepts a fixed or inclusive range of sentence counts. Configure
-word counts, word lengths, and punctuation with `ParagraphOptions`.
-`Polygon::convex_hull(points)` computes the hull of supplied points and
-omits collinear boundary points. The random overload generates the requested
-number of vertices in the unit square. `simple_polygon(points)` arranges
-the input into a non-self-intersecting cycle by sorting two monotone chains.
-Duplicate points and fully collinear inputs of three or more points are invalid.
-
-## Additional graph generators
-
-```cpp
-auto tree = cyaron::Graph::tree(100, rng, {}, 0.5, 0.25);
-auto multigraph = cyaron::Graph::from_degree_sequence({4, 4}, rng, {1, 100},
-    /*self_loops=*/false, /*repeated_edges=*/true);
-multigraph.switch_edges(100, rng, false, true);
-auto matrix = multigraph.adjacency_matrix(0LL,
-    [](long long current, const cyaron::Edge& edge) { return current + edge.weight; });
-```
-
-The tree fractions assign edges to a chain and a star before attaching the
-remaining vertices at random. `tree_with_parents` accepts a custom parent
-selector. `hack_spfa` builds the two-chain ladder from CYaRon and accepts an
-extra edge count. `switch_edges` makes the requested number of attempts and
-returns the number of successful switches while preserving every degree.
-Undirected loops contribute two to the degree. Directed loops contribute one
-to both the in-degree and out-degree. A custom adjacency matrix reducer can
-aggregate parallel edges.
-
-## Math and regex generators
-
-```cpp
-io.input_writeln(cyaron::factor(1000000007ULL).front().first);
-io.input_writeln(cyaron::fibonacci(100));
-io.input_writeln(cyaron::binomial(100, 50));
-io.input_writeln(cyaron::random_regular(R"([A-Z]{2}-\d{4})", rng));
-```
-
-Primality testing is deterministic for 64-bit inputs. Factorization uses
-Pollard's rho. Fibonacci numbers, binomial coefficients and Catalan numbers
-are arbitrary precision. The math header also provides digit and palindrome
-helpers, the prime sieve, Bézout coefficients, modular inverses, totients,
-Möbius values, base conversion, English number names and anti-primes.
-
-Regex generation supports ASCII literals and classes, character ranges,
-alternation, grouping, participating numeric backreferences, outer anchors
-and bounded or unbounded repetition. The repeat limit caps unbounded
-quantifiers. Lookarounds, inline flags and Unicode classes are outside the
-supported syntax. Unsupported patterns raise `std::invalid_argument`.
-
-## Batch comparison and temporary files
-
-```cpp
-cyaron::IO temporary;
-temporary.input_writeln(123);
-temporary.output_gen(reference_command);
-
-auto results = cyaron::Compare::program(temporary.input_filename(), *temporary.output_filename(),
-    {{first_command, "first.out"}, {second_command, "second.out"}},
-    cyaron::CompareMode::noip_style, std::chrono::seconds(1), 2);
-```
-
-`Compare::output` compares a batch of existing files against one answer.
-`Compare::program` supports parallel execution and returns results in job order.
-`noip_style` trims trailing whitespace on each line and ignores trailing blank
-lines. `Compare::grade` includes the first mismatch position in this mode.
-`Compare::grade_files` accepts a custom grading callable.
-
-Default-constructed `IO` owns temporary input and output files and removes
-them on destruction. Named files can use `{}` as a data ID placeholder.
-`input_clear_content(position)` and `output_clear_content(position)` truncate
-at a byte offset, then continue writing at the end. `IOOptions::separator`
-controls the separator between emitted values.
-
-`process_args(argc, argv, rng)` recognizes `--randseed=VALUE`. The
-`cyaron::log` namespace provides configurable verbosity and custom sinks.
+原版的关键字参数在 C++20 中用指定成员初始化表达，例如 `{.directed = true}`。兼容入口使用当前线程的默认随机源，可以用 `cyaron::default_random().seed(value)` 设置种子。原有的显式 `Random&` 重载独立保留。相同数值的种子在 C++ 内可复现，随机结果和 Python 实现可能不同。

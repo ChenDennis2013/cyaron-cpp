@@ -11,4 +11,6 @@
 #include "cyaron/regex.hpp"
 #include "cyaron/query.hpp"
 #include "cyaron/sequence.hpp"
+#include "cyaron/string.hpp"
 #include "cyaron/utils.hpp"
+#include "cyaron/vector.hpp"

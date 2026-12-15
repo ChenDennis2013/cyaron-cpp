@@ -74,6 +74,10 @@ inline bool process_args(int argc, const char* const* argv, Random& rng) {
     return found;
 }
 
+inline bool process_args(int argc, const char* const* argv) {
+    return process_args(argc, argv, default_random());
+}
+
 inline std::string escape_path(std::string_view path) {
 #ifdef _WIN32
     if (path.find_first_of("\"%\r\n") != path.npos) {

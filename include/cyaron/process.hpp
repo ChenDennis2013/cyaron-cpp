@@ -39,7 +39,7 @@ inline ProcessResult run_process(const std::string& command,
     // Only one launch may expose inheritable redirect handles at a time.
     static std::mutex launch_mutex;
     std::unique_lock launch_lock(launch_mutex);
-    const HANDLE input_handle = CreateFileW(input.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    const HANDLE input_handle = CreateFileW(input.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (input_handle == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot open process input file");
     const HANDLE output_handle = CreateFileW(output.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,

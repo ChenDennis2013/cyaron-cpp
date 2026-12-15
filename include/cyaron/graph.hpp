@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <queue>
 #include <set>
@@ -23,6 +25,12 @@ struct Edge {
     int from;
     int to;
     long long weight = 1;
+
+    [[nodiscard]] int start() const noexcept { return from; }
+    [[nodiscard]] int end() const noexcept { return to; }
+    static std::string unweighted_edge(const Edge& edge) {
+        return std::to_string(edge.from) + ' ' + std::to_string(edge.to);
+    }
 };
 
 inline std::ostream& operator<<(std::ostream& stream, const Edge& edge) {
@@ -41,6 +49,52 @@ struct DirectedDegree {
     int out;
 };
 
+struct GraphGenerationOptions {
+    bool directed = false;
+    std::optional<bool> self_loop;
+    std::optional<bool> repeated_edges;
+    bool loop = false;
+    PositionRange<long long, 1> weight_limit{1};
+    std::function<long long()> weight_gen;
+    std::function<int(int)> father_gen;
+    std::size_t extra_edge = 2;
+};
+
+struct DegreeSequenceOptions {
+    bool self_loop = false;
+    bool repeated_edges = false;
+    PositionRange<long long, 1> weight_limit{1};
+    std::function<long long()> weight_gen;
+    std::size_t iter_limit = 1'000'000;
+};
+
+class Graph;
+
+template <class T = long long>
+struct GraphMatrix {
+    std::vector<std::vector<T>> matrix;
+
+    explicit GraphMatrix(std::vector<std::vector<T>> values) : matrix(std::move(values)) {}
+    explicit GraphMatrix(const Graph& graph, T default_value = static_cast<T>(-1));
+    template <class Merge>
+    GraphMatrix(const Graph& graph, T default_value, Merge merge);
+
+    decltype(auto) operator()(std::size_t u, std::size_t v) const { return matrix.at(u).at(v); }
+    auto begin() const { return matrix.begin(); }
+    auto end() const { return matrix.end(); }
+
+    friend std::ostream& operator<<(std::ostream& out, const GraphMatrix& value) {
+        for (std::size_t i = 1; i < value.matrix.size(); ++i) {
+            if (i != 1) out << '\n';
+            for (std::size_t j = 1; j < value.matrix[i].size(); ++j) {
+                if (j != 1) out << ' ';
+                out << value.matrix[i][j];
+            }
+        }
+        return out;
+    }
+};
+
 class Graph {
 public:
     explicit Graph(int vertex_count, bool directed = false)
@@ -52,6 +106,62 @@ public:
     [[nodiscard]] bool directed() const noexcept { return directed_; }
     [[nodiscard]] std::size_t edge_count() const noexcept { return edges_.size(); }
     [[nodiscard]] const std::vector<Edge>& edges() const noexcept { return edges_; }
+
+    std::vector<Edge> iterate_edges() const {
+        auto result = edges_;
+        if (!directed_) for (auto& edge : result) {
+            if (edge.from > edge.to) std::swap(edge.from, edge.to);
+        }
+        std::stable_sort(result.begin(), result.end(), [](const Edge& a, const Edge& b) { return a.from < b.from; });
+        return result;
+    }
+
+    template <class Output>
+    std::string to_str(bool shuffle, Output output) const {
+        auto result = iterate_edges();
+        if (shuffle) {
+            auto& rng = default_random();
+            auto labels = vertex_count_ == 0 ? std::vector<int>{} : rng.permutation(1, vertex_count_);
+            for (auto& edge : result) {
+                edge.from = labels[edge.from - 1];
+                edge.to = labels[edge.to - 1];
+            }
+            rng.shuffle(result);
+            if (!directed_) for (auto& edge : result) {
+                if (rng.integer(0, 1) == 0) std::swap(edge.from, edge.to);
+            }
+        }
+        std::ostringstream out;
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            if (i != 0) out << '\n';
+            out << std::invoke(output, std::as_const(result[i]));
+        }
+        return out.str();
+    }
+
+    std::string to_str(bool shuffle = false) const {
+        return to_str(shuffle, [](const Edge& edge) {
+            return Edge::unweighted_edge(edge) + ' ' + std::to_string(edge.weight);
+        });
+    }
+
+    friend std::ostream& operator<<(std::ostream& out, const Graph& graph) { return out << graph.to_str(); }
+
+    template <class T, class Merge>
+    GraphMatrix<T> to_matrix(T default_value, Merge merge) const {
+        const auto size = static_cast<std::size_t>(vertex_count_) + 1;
+        GraphMatrix<T> result{std::vector(size, std::vector<T>(size, default_value))};
+        for (auto edge : edges_) {
+            if (!directed_ && edge.from > edge.to) std::swap(edge.from, edge.to);
+            auto&& value = result.matrix[edge.from][edge.to];
+            value = std::invoke(merge, value, edge);
+        }
+        return result;
+    }
+
+    GraphMatrix<> to_matrix(long long default_value = -1) const {
+        return to_matrix(default_value, [](long long, const Edge& edge) { return edge.weight; });
+    }
 
     std::string to_string(bool shuffle_output, Random& rng, bool include_weight = true) const {
         std::vector<int> labels(vertex_count_ + 1);
@@ -81,11 +191,11 @@ public:
         const auto size = static_cast<std::size_t>(vertex_count_) + 1;
         std::vector<std::vector<T>> matrix(size, std::vector<T>(size, absent));
         for (const auto& edge : edges_) {
-            auto& forward = matrix[edge.from][edge.to];
+            auto&& forward = matrix[edge.from][edge.to];
             forward = merge(forward, edge);
             if (!directed_ && edge.from != edge.to) {
                 const Edge reverse{edge.to, edge.from, edge.weight};
-                auto& backward = matrix[edge.to][edge.from];
+                auto&& backward = matrix[edge.to][edge.from];
                 backward = merge(backward, reverse);
             }
         }
@@ -151,6 +261,84 @@ public:
     template <class WeightGenerator>
     void reweight(WeightGenerator&& weight) {
         for (auto& edge : edges_) edge.weight = std::invoke(weight, std::as_const(edge));
+    }
+
+    static Graph graph(int point_count, std::size_t edge_count, const GraphGenerationOptions& options = {}) {
+        return apply_weights(random(point_count, edge_count, default_random(), generation_options(options, true, true)), options);
+    }
+
+    static Graph DAG(int point_count, std::size_t edge_count, const GraphGenerationOptions& options = {}) {
+        auto config = generation_options(options, false, true);
+        config.directed = true;
+        auto& rng = default_random();
+        if (options.loop) return apply_weights(connected(point_count, edge_count, rng, config), options);
+        return apply_weights(make_dag(point_count, edge_count, rng, config, true, config.self_loops), options);
+    }
+
+    static Graph UDAG(int point_count, std::size_t edge_count, const GraphGenerationOptions& options = {}) {
+        auto config = generation_options(options, true, true);
+        config.directed = false;
+        return apply_weights(connected(point_count, edge_count, default_random(), config), options);
+    }
+
+    static Graph connected(int point_count, std::size_t edge_count, const GraphGenerationOptions& options = {}) {
+        return options.directed ? DAG(point_count, edge_count, options) : UDAG(point_count, edge_count, options);
+    }
+
+    static Graph tree(int point_count, double chain = 0, double flower = 0,
+                      const GraphGenerationOptions& options = {}) {
+        auto& rng = default_random();
+        auto config = generation_options(options, false, false);
+        if (!options.father_gen) return apply_weights(tree(point_count, rng, config, chain, flower), options);
+        if (!(chain >= 0 && flower >= 0 && chain + flower <= 1)) {
+            throw std::invalid_argument("invalid tree shape fractions");
+        }
+        const int edges = point_count > 0 ? point_count - 1 : 0;
+        const auto chain_edges = static_cast<int>(edges * chain);
+        const auto flower_edges = static_cast<int>(edges * flower);
+        return apply_weights(tree_with_parents(point_count, rng, [&](int child) {
+            if (child - 2 < chain_edges) return child - 1;
+            if (child - 2 < chain_edges + flower_edges) return 1;
+            return options.father_gen(child);
+        }, config), options);
+    }
+
+    static Graph chain(int point_count, const GraphGenerationOptions& options = {}) {
+        return tree(point_count, 1, 0, options);
+    }
+
+    static Graph flower(int point_count, const GraphGenerationOptions& options = {}) {
+        return tree(point_count, 0, 1, options);
+    }
+
+    static Graph binary_tree(int point_count, double left = 0, double right = 0,
+                             const GraphGenerationOptions& options = {}) {
+        return apply_weights(binary_tree(point_count, default_random(), generation_options(options, false, false),
+                                          left, right), options);
+    }
+
+    static Graph forest(int point_count, int tree_count, const GraphGenerationOptions& options = {}) {
+        if (tree_count < 1 || tree_count > point_count) throw std::invalid_argument("invalid tree count");
+        auto tree_graph = tree(point_count, 0, 0, options);
+        tree_graph.edges_ = default_random().sample(std::move(tree_graph.edges_), point_count - tree_count);
+        return tree_graph;
+    }
+
+    static Graph hack_spfa(int point_count, const GraphGenerationOptions& options = {}) {
+        return apply_weights(hack_spfa(point_count, default_random(), generation_options(options, true, true),
+                                        options.extra_edge), options);
+    }
+
+    static Graph from_degree_sequence(const std::vector<int>& degree_sequence,
+        std::optional<std::size_t> n_iter = std::nullopt, const DegreeSequenceOptions& options = {}) {
+        return finish_degree_sequence(from_degree_sequence(degree_sequence, default_random(), degree_weight(options),
+                                                           options.self_loop, options.repeated_edges), n_iter, options);
+    }
+
+    static Graph from_degree_sequence(const std::vector<DirectedDegree>& degree_sequence,
+        std::optional<std::size_t> n_iter = std::nullopt, const DegreeSequenceOptions& options = {}) {
+        return finish_degree_sequence(from_directed_degree_sequence(degree_sequence, default_random(), degree_weight(options),
+                                                                    options.self_loop, options.repeated_edges), n_iter, options);
     }
 
     static Graph random(int vertex_count, std::size_t edge_count, Random& rng,
@@ -561,6 +749,41 @@ public:
 
 private:
     friend class Merger;
+    friend class SwitchGraph;
+
+    static GraphOptions generation_options(const GraphGenerationOptions& options, bool loops, bool repeats) {
+        return {options.directed, options.self_loop.value_or(loops), options.repeated_edges.value_or(repeats),
+                options.weight_gen ? Range<long long>{1, 1} : static_cast<Range<long long>>(options.weight_limit)};
+    }
+
+    static Graph apply_weights(Graph graph, const GraphGenerationOptions& options) {
+        if (options.weight_gen) for (auto& edge : graph.edges_) edge.weight = options.weight_gen();
+        return graph;
+    }
+
+    static Range<long long> degree_weight(const DegreeSequenceOptions& options) {
+        return options.weight_gen ? Range<long long>{1, 1} : static_cast<Range<long long>>(options.weight_limit);
+    }
+
+    static Graph finish_degree_sequence(Graph graph, std::optional<std::size_t> attempts,
+                                         const DegreeSequenceOptions& options) {
+        if (!attempts && graph.edge_count() > 1) {
+            const auto n = static_cast<std::uint64_t>(graph.vertex_count());
+            const auto m = static_cast<std::uint64_t>(graph.edge_count());
+            const auto pairs = n * (n - 1) / (graph.directed() ? 1 : 2) + n * options.self_loop;
+            const auto slots = options.repeated_edges ? pairs + m - 1 : pairs;
+            long double log_choices = 0;
+            for (std::uint64_t i = 0, end = std::min(m, slots - m); i < end; ++i) {
+                log_choices += std::log(static_cast<long double>(slots - i)) - std::log(static_cast<long double>(i + 1));
+            }
+            attempts = static_cast<std::size_t>(std::clamp(log_choices / std::log(static_cast<long double>(m)),
+                                                           0.0L, static_cast<long double>(options.iter_limit)));
+        }
+        graph.switch_edges(std::min(attempts.value_or(0), options.iter_limit), default_random(),
+                           options.self_loop, options.repeated_edges);
+        if (options.weight_gen) for (auto& edge : graph.edges_) edge.weight = options.weight_gen();
+        return graph;
+    }
 
     // Erdős–Gallai inequalities with a single sweep over the sorted degree sequence.
     static bool graphical(std::vector<int> degrees) {
@@ -581,19 +804,19 @@ private:
     }
 
     static Graph make_dag(int vertex_count, std::size_t edge_count, Random& rng,
-                          GraphOptions options, bool connected) {
+                          GraphOptions options, bool connected, bool self_loops = false) {
         if (vertex_count < 0) throw std::invalid_argument("vertex count cannot be negative");
         if (options.weight.low > options.weight.high) throw std::invalid_argument("weight range is inverted");
         const auto n = static_cast<std::uint64_t>(vertex_count);
-        if ((n < 2 && edge_count != 0) ||
-            (!options.repeated_edges && n >= 2 && edge_count > n * (n - 1) / 2)) {
+        const auto capacity = n < 2 ? n * self_loops : n * (n - 1) / 2 + n * self_loops;
+        if ((capacity == 0 && edge_count != 0) || (!options.repeated_edges && edge_count > capacity)) {
             throw std::invalid_argument("too many edges for a DAG");
         }
         if (connected && n > 0 && edge_count < n - 1) {
             throw std::invalid_argument("connected DAG needs at least vertex_count - 1 edges");
         }
         options.directed = true;
-        options.self_loops = false;
+        options.self_loops = self_loops;
         Graph result(vertex_count, true);
         if (connected) {
             result.edges_.reserve(edge_count);
@@ -701,6 +924,74 @@ private:
     int vertex_count_;
     bool directed_;
     std::vector<Edge> edges_;
+};
+
+template <class T>
+GraphMatrix<T>::GraphMatrix(const Graph& graph, T default_value)
+    : GraphMatrix(graph, default_value, [](const T&, const Edge& edge) { return static_cast<T>(edge.weight); }) {}
+
+template <class T>
+template <class Merge>
+GraphMatrix<T>::GraphMatrix(const Graph& graph, T default_value, Merge merge)
+    : matrix(std::move(graph.to_matrix(std::move(default_value), std::move(merge)).matrix)) {}
+
+class SwitchGraph {
+public:
+    using Endpoint = std::pair<int, int>;
+
+    explicit SwitchGraph(const std::vector<Endpoint>& edges = {}, bool directed = false) : graph_(0, directed) {
+        graph_.edges_.reserve(edges.size());
+        for (const auto& [from, to] : edges) insert(from, to);
+    }
+
+    [[nodiscard]] std::size_t edge_count() const noexcept { return graph_.edge_count(); }
+
+    [[nodiscard]] std::vector<Endpoint> get_edges() const {
+        std::vector<Endpoint> result;
+        result.reserve(edge_count());
+        for (const auto& edge : graph_.edges()) {
+            result.push_back(Graph::canonical_edge(edge.from, edge.to, graph_.directed()));
+        }
+        return result;
+    }
+
+    void insert(int u, int v) {
+        if (u <= 0 || v <= 0) throw std::out_of_range("vertex must have a positive label");
+        graph_.edges_.push_back({u, v});
+        graph_.vertex_count_ = std::max({graph_.vertex_count_, u, v});
+    }
+
+    void remove(int u, int v) {
+        const auto key = Graph::canonical_edge(u, v, graph_.directed());
+        auto& edges = graph_.edges_;
+        const auto it = std::find_if(edges.begin(), edges.end(), [&](const Edge& edge) {
+            return Graph::canonical_edge(edge.from, edge.to, graph_.directed()) == key;
+        });
+        if (it == edges.end()) throw std::out_of_range("edge does not exist");
+        *it = edges.back();
+        edges.pop_back();
+    }
+
+    std::size_t switch_once(bool self_loop = false, bool repeated_edges = false,
+                            Random& rng = default_random()) {
+        return graph_.switch_edges(1, rng, self_loop, repeated_edges);
+    }
+
+    static SwitchGraph from_undirected_degree_sequence(const std::vector<int>& degrees,
+        bool self_loop = false, bool repeated_edges = false) {
+        return SwitchGraph(Graph::from_degree_sequence(degrees, default_random(), {1, 1}, self_loop, repeated_edges));
+    }
+
+    static SwitchGraph from_directed_degree_sequence(const std::vector<DirectedDegree>& degrees,
+        bool self_loop = false, bool repeated_edges = false) {
+        return SwitchGraph(Graph::from_directed_degree_sequence(
+            degrees, default_random(), {1, 1}, self_loop, repeated_edges));
+    }
+
+private:
+    explicit SwitchGraph(Graph graph) : graph_(std::move(graph)) {}
+
+    Graph graph_;
 };
 
 }  // namespace cyaron

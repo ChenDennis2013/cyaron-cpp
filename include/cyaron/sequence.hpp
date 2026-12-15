@@ -1,9 +1,12 @@
 #pragma once
 
+#include <concepts>
 #include <functional>
 #include <cstdint>
 #include <map>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace cyaron {
@@ -21,6 +24,13 @@ public:
         : formula_(std::move(formula)) {
         if (!formula_) throw std::invalid_argument("sequence formula cannot be empty");
         for (std::size_t i = 0; i < initial.size(); ++i) values_[static_cast<long long>(i)] = std::move(initial[i]);
+    }
+
+    template <class Initial>
+        requires std::same_as<std::remove_cvref_t<Initial>, std::map<long long, T>>
+    explicit Sequence(Formula formula, Initial&& initial)
+        : formula_(std::move(formula)), values_(std::forward<Initial>(initial)) {
+        if (!formula_) throw std::invalid_argument("sequence formula cannot be empty");
     }
 
     T get(long long index) {

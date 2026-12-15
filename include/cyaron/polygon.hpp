@@ -6,6 +6,7 @@
 #include <limits>
 #include <numbers>
 #include <ostream>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -28,6 +29,12 @@ public:
     }
 
     [[nodiscard]] const std::vector<Point>& points() const noexcept { return points_; }
+
+    [[nodiscard]] std::string to_str() const {
+        std::ostringstream out;
+        out << *this;
+        return out.str();
+    }
 
     [[nodiscard]] long double area() const {
         long double twice_area = 0;
@@ -82,7 +89,7 @@ public:
     }
 
     // Put one point in each angular sector of the circle in [0, 1]^2.
-    static Polygon convex_hull(std::size_t count, Random& rng) {
+    static Polygon convex_hull(std::size_t count, Random& rng = default_random()) {
         std::vector<Point> points;
         points.reserve(count);
         const auto step = count == 0 ? 0 : 2 * std::numbers::pi_v<long double> / count;

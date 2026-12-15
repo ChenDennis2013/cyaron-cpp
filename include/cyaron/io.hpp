@@ -29,6 +29,11 @@ struct IOOptions {
     std::string separator = " ";
 };
 
+struct OutputGenOptions {
+    std::optional<double> time_limit;
+    bool replace_EOL = true;
+};
+
 class IO {
 public:
     IO() : IO(IOOptions{}) {}
@@ -127,6 +132,8 @@ public:
         if (output_) output_->flush();
     }
 
+    void flush_buffer() { flush(); }
+
     void close() {
         if (input_.is_open()) input_.close();
         if (output_ && output_->is_open()) output_->close();
@@ -151,6 +158,58 @@ public:
 
     ProcessResult output_gen(const std::string& command, std::chrono::milliseconds timeout) {
         return output_gen(command, std::optional<std::chrono::milliseconds>(timeout));
+    }
+
+    template <class Rep, class Period>
+    ProcessResult output_gen(const std::string& command, std::chrono::duration<Rep, Period> timeout) {
+        return output_gen(command, std::chrono::duration_cast<std::chrono::milliseconds>(timeout));
+    }
+
+    ProcessResult output_gen(const std::string& command, const OutputGenOptions& options) {
+        ensure_output();
+        flush();
+        std::optional<std::chrono::milliseconds> timeout;
+        if (options.time_limit) {
+            const double seconds = *options.time_limit;
+            if (!(seconds >= 0 && seconds < 0x1p53)) throw std::invalid_argument("invalid time limit");
+            timeout = std::chrono::ceil<std::chrono::milliseconds>(std::chrono::duration<double>(seconds));
+        }
+        TemporaryFiles temporary;
+        const auto path = temporary.directory / "output";
+        const auto result = detail::run_process(command, input_filename_, path, timeout);
+        if (result.timed_out) throw std::runtime_error("reference program timed out");
+
+        std::ifstream content(path, std::ios::binary);
+        if (!content) throw std::runtime_error("cannot read reference program output");
+        output_->close();
+        std::ofstream bytes(*output_filename_, std::ios::binary | std::ios::app);
+        if (bytes) {
+            char buffer[32 * 1024];
+            bool trailing_cr = false;
+            while (content.read(buffer, sizeof(buffer)) || content.gcount() != 0) {
+                const auto size = content.gcount();
+                if (!options.replace_EOL) {
+                    bytes.write(buffer, size);
+                    continue;
+                }
+                std::streamsize start = 0;
+                if (trailing_cr && buffer[0] == '\n') start = 1;
+                trailing_cr = false;
+                for (auto i = start; i < size; ++i) {
+                    if (buffer[i] != '\r') continue;
+                    bytes.write(buffer + start, i - start);
+                    bytes.put('\n');
+                    if (i + 1 < size && buffer[i + 1] == '\n') ++i;
+                    else if (i + 1 == size) trailing_cr = true;
+                    start = i + 1;
+                }
+                bytes.write(buffer + start, size - start);
+            }
+        }
+        bytes.close();
+        output_->open(*output_filename_, std::ios::out | std::ios::app);
+        if (!*output_ || !bytes || content.bad()) throw std::runtime_error("cannot append reference program output");
+        return result;
     }
 
     ProcessResult output_gen(const std::string& command,

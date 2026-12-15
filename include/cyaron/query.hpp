@@ -5,8 +5,11 @@
 #include <cstdint>
 #include <functional>
 #include <ostream>
+#include <ranges>
+#include <sstream>
 #include <stdexcept>
 #include <type_traits>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -14,7 +17,8 @@
 
 namespace cyaron {
 
-enum class RangeQueryMode { allow_equal, less };
+enum class RangeQueryMode { less = 0, allow_equal = 1, ALLOW_EQUAL = allow_equal, LESS = less };
+using RangeQueryRandomMode = RangeQueryMode;
 
 struct RangeQueryOptions {
     RangeQueryMode mode = RangeQueryMode::allow_equal;
@@ -24,7 +28,34 @@ struct RangeQueryOptions {
 template <class Weight>
 struct WeightedRangeQuery;
 
+template <class Query>
+struct RangeQueryList {
+    std::vector<Query> result;
+
+    [[nodiscard]] std::size_t size() const noexcept { return result.size(); }
+    [[nodiscard]] bool empty() const noexcept { return result.empty(); }
+    const Query& operator[](std::size_t i) const { return result.at(i); }
+    auto begin() const { return result.begin(); }
+    auto end() const { return result.end(); }
+
+    friend std::ostream& operator<<(std::ostream& out, const RangeQueryList& queries) {
+        for (std::size_t i = 0; i < queries.result.size(); ++i) {
+            if (i != 0) out << '\n';
+            out << queries.result[i];
+        }
+        return out;
+    }
+
+    [[nodiscard]] std::string to_str() const {
+        std::ostringstream out;
+        out << *this;
+        return out.str();
+    }
+};
+
 struct RangeQuery {
+    using Position = PositionRange<long long, 1>;
+
     std::vector<long long> left;
     std::vector<long long> right;
 
@@ -47,6 +78,36 @@ struct RangeQuery {
     static RangeQuery get_one_query(Random& rng, const std::vector<Range<long long>>& ranges = {{1, 10}},
                                     RangeQueryOptions options = {}) {
         return std::move(random(1, rng, ranges, options).front());
+    }
+
+    static RangeQueryList<RangeQuery> random(std::size_t num = 1,
+        const std::vector<Position>& position_range = {10}, RangeQueryOptions options = {}) {
+        return {random(num, default_random(), {position_range.begin(), position_range.end()}, options)};
+    }
+
+    static RangeQuery get_one_query(const std::vector<Position>& position_range = {10},
+                                    RangeQueryOptions options = {}) {
+        return get_one_query(default_random(), {position_range.begin(), position_range.end()}, options);
+    }
+
+    template <class WeightGenerator>
+        requires std::invocable<WeightGenerator&, std::size_t, const std::vector<long long>&,
+                                const std::vector<long long>&>
+    static auto random(std::size_t num, const std::vector<Position>& position_range,
+                       WeightGenerator&& weight_generator, RangeQueryOptions options = {}) {
+        auto result = random_weighted(num, default_random(), {position_range.begin(), position_range.end()},
+                                      std::forward<WeightGenerator>(weight_generator), options);
+        return RangeQueryList<typename decltype(result)::value_type>{std::move(result)};
+    }
+
+    template <class WeightGenerator>
+        requires std::invocable<WeightGenerator&, std::size_t, const std::vector<long long>&,
+                                const std::vector<long long>&>
+    static auto get_one_query(const std::vector<Position>& position_range, WeightGenerator&& weight_generator,
+                              RangeQueryOptions options = {}, std::size_t index = 1) {
+        auto query = get_one_query(position_range, options);
+        auto weights = std::invoke(weight_generator, index, std::as_const(query.left), std::as_const(query.right));
+        return WeightedRangeQuery<decltype(weights)>{std::move(query), std::move(weights)};
     }
 
     template <class WeightGenerator>
@@ -115,7 +176,11 @@ struct WeightedRangeQuery {
 
     friend std::ostream& operator<<(std::ostream& out, const WeightedRangeQuery& value) {
         out << value.query;
-        for (const auto& weight : value.weights) out << ' ' << weight;
+        if constexpr (std::ranges::input_range<const Weight>) {
+            for (const auto& weight : value.weights) out << ' ' << weight;
+        } else {
+            std::apply([&](const auto&... weight) { ((out << ' ' << weight), ...); }, value.weights);
+        }
         return out;
     }
 };

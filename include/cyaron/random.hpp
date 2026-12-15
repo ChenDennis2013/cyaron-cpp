@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <concepts>
 #include <unordered_set>
 #include <bit>
@@ -28,11 +29,31 @@ inline constexpr std::string_view sentence_separators = ",,,,,,,;;:";
 inline constexpr std::string_view sentence_terminators = "....!";
 inline constexpr double pi = std::numbers::pi;
 inline constexpr double e = std::numbers::e;
+inline constexpr auto ALPHABET_SMALL = alphabet_lower;
+inline constexpr auto ALPHABET_CAPITAL = alphabet_upper;
+inline constexpr auto ALPHABET = alphabet;
+inline constexpr auto NUMBERS = numbers;
+inline constexpr auto SENTENCE_SEPARATORS = sentence_separators;
+inline constexpr auto SENTENCE_TERMINATORS = sentence_terminators;
+inline constexpr auto PI = pi;
+inline constexpr auto E = e;
+inline constexpr std::string_view DEFAULT_GRADER = "NOIPStyle";
 
 template <class T>
 struct Range {
     T low;
     T high;
+};
+
+template <class T, int DefaultLow>
+struct PositionRange {
+    T low;
+    T high;
+
+    constexpr PositionRange(T upper) : low(DefaultLow), high(upper) {}
+    constexpr PositionRange(T lower, T upper) : low(lower), high(upper) {}
+    constexpr PositionRange(Range<T> range) : low(range.low), high(range.high) {}
+    constexpr operator Range<T>() const { return {low, high}; }
 };
 
 struct ParagraphOptions {
@@ -260,5 +281,33 @@ private:
 
     std::mt19937_64 engine_;
 };
+
+inline Random& default_random() {
+    thread_local Random rng;
+    return rng;
+}
+
+template <class Container>
+decltype(auto) choice(const Container& values) { return default_random().choice(values); }
+
+template <std::integral T>
+T randint(T low, T high) { return default_random().integer(low, high); }
+
+inline double random() { return default_random().real(0.0, 1.0); }
+
+inline double uniform(double low, double high) {
+    return default_random().real(std::min(low, high), std::max(low, high));
+}
+
+inline int randrange(int start, int stop, int step = 1) {
+    const auto distance = std::int64_t(stop) - start;
+    if (step == 0 || distance == 0 || (distance > 0) != (step > 0)) {
+        throw std::invalid_argument("empty random range");
+    }
+    const auto last = (distance - (step > 0 ? 1 : -1)) / step;
+    return static_cast<int>(start + default_random().integer<std::int64_t>(0, last) * step);
+}
+
+inline int randrange(int stop) { return randrange(0, stop); }
 
 }  // namespace cyaron

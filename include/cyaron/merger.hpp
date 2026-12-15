@@ -19,6 +19,9 @@ public:
     Merger(std::initializer_list<std::reference_wrapper<const Graph>> graphs)
         : Merger(std::span<const std::reference_wrapper<const Graph>>(graphs.begin(), graphs.size())) {}
 
+    template <class... Graphs> requires (std::same_as<Graphs, Graph> && ...)
+    explicit Merger(const Graph& first, const Graphs&... rest) : Merger({first, rest...}) {}
+
     explicit Merger(std::span<const std::reference_wrapper<const Graph>> graphs)
         : graph_(0, !graphs.empty() && graphs.front().get().directed()) {
         offsets_.reserve(graphs.size() + 1);
@@ -44,6 +47,13 @@ public:
 
     [[nodiscard]] const Graph& graph() const noexcept { return graph_; }
 
+    std::string to_str(bool shuffle = false) const { return graph_.to_str(shuffle); }
+
+    template <class Output>
+    std::string to_str(bool shuffle, Output output) const { return graph_.to_str(shuffle, std::move(output)); }
+
+    friend std::ostream& operator<<(std::ostream& out, const Merger& merger) { return out << merger.graph_; }
+
     [[nodiscard]] int label(Vertex vertex) const {
         if (vertex.graph >= offsets_.size() - 1 || vertex.label < 1 ||
             vertex.label > offsets_[vertex.graph + 1] - offsets_[vertex.graph]) {
@@ -54,6 +64,25 @@ public:
 
     void add_edge(Vertex from, Vertex to, long long weight = 1) {
         graph_.add_edge(label(from), label(to), weight);
+    }
+
+    static Graph component(int point_count, std::size_t edge_count, int component_count = 2,
+                           const GraphGenerationOptions& options = {}) {
+        return component(point_count, edge_count, Range<int>{component_count, component_count}, options);
+    }
+
+    static Graph component(int point_count, std::size_t edge_count, Range<int> component_count,
+                           const GraphGenerationOptions& options = {}) {
+        if (component_count.low < 0) throw std::invalid_argument("invalid component count");
+        const auto count = default_random().integer(component_count.low, component_count.high);
+        if (point_count < 0 || (point_count != 0 && count > std::numeric_limits<int>::max() / point_count)) {
+            throw std::invalid_argument("invalid component size");
+        }
+        Graph result(count * point_count, options.directed);
+        if (count != 0 && edge_count > result.edges_.max_size() / count) throw std::length_error("too many edges");
+        result.edges_.reserve(count * edge_count);
+        for (int i = 0; i < count; ++i) append(result, Graph::graph(point_count, edge_count, options), i * point_count);
+        return result;
     }
 
     static Graph component(int vertices, std::size_t edges, Random& rng,
